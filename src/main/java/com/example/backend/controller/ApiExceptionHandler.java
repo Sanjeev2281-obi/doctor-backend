@@ -1,5 +1,6 @@
 package com.example.backend.controller;
 
+import com.example.backend.service.AiRecommendationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -23,5 +24,13 @@ public class ApiExceptionHandler {
         body.put("error", "Validation failed");
         body.put("message", message);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+    }
+
+    @ExceptionHandler(AiRecommendationException.class)
+    public ResponseEntity<Map<String, String>> handleAiRecommendation(AiRecommendationException ex) {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("error", "AI recommendation error");
+        body.put("message", ex.getMessage());
+        return ResponseEntity.status(ex.getStatus()).body(body);
     }
 }

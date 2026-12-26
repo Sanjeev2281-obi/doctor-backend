@@ -46,7 +46,8 @@ public class SecurityConfig {
                     "/api/auth/login",
                     "/health",
                     "/api/doctors",
-                    "/api/doctors/{id}"
+                    "/api/doctors/{id}",
+                    "/api/ai/recommend"
                 ).permitAll()
                 .anyRequest().authenticated()
             );

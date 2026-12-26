@@ -4,3 +4,6 @@
 # jwt.secret must be at least 32 characters.
 # Production should use the JWT_SECRET environment variable instead of this file.
 jwt.secret=PASTE_A_LOCAL_SECRET_AT_LEAST_32_CHARS
+
+# Optional for local AI doctor recommendation testing (production uses GEMINI_API_KEY env var).
+# gemini.api.key=PASTE_YOUR_GEMINI_API_KEY
