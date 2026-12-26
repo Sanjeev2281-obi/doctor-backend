@@ -5,10 +5,12 @@ import com.example.backend.entity.User;
 import com.example.backend.entity.Role;
 import com.example.backend.repository.DoctorRepository;
 import com.example.backend.repository.UserRepository;
+import com.example.backend.security.PasswordUtils;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import java.util.List;
 import java.util.Optional;
 
@@ -20,7 +22,10 @@ public class BackendApplication {
 	}
 
 	@Bean
-	public ApplicationRunner seedDoctor(DoctorRepository doctorRepository, UserRepository userRepository) {
+	public ApplicationRunner seedDoctor(
+			DoctorRepository doctorRepository,
+			UserRepository userRepository,
+			PasswordEncoder passwordEncoder) {
 		return args -> {
 			// Clean up legacy doctor from users table if present
 			List<User> legacyDocs = userRepository.findByEmail("doctor@gmail.com");
@@ -29,13 +34,15 @@ public class BackendApplication {
 				System.out.println("🧹 Cleaned up legacy doctor from users table.");
 			}
 
+			String encodedDoctorPassword = passwordEncoder.encode("doctor123");
+
 			// Seed Dr. Richard James
 			Optional<Doctor> existingRichard = doctorRepository.findByEmail("doctor@gmail.com");
 			if (existingRichard.isEmpty()) {
 				Doctor doc = new Doctor();
 				doc.setName("Dr. Richard James");
 				doc.setEmail("doctor@gmail.com");
-				doc.setPassword("doctor123");
+				doc.setPassword(encodedDoctorPassword);
 				doc.setSpeciality("General physician");
 				doc.setExperience("4 Years");
 				doc.setFees(50);
@@ -86,7 +93,7 @@ public class BackendApplication {
 					Doctor doc = new Doctor();
 					doc.setName(names[i]);
 					doc.setEmail(emails[i]);
-					doc.setPassword("doctor123");
+					doc.setPassword(passwordEncoder.encode("doctor123"));
 					doc.setSpeciality(specs[i]);
 					doc.setExperience(experiences[i]);
 					doc.setFees(feesList[i]);
@@ -99,6 +106,26 @@ public class BackendApplication {
 				}
 				System.out.println("✅ Seeded remaining clinic doctors successfully.");
 			}
+
+			hashLegacyPasswords(doctorRepository, userRepository, passwordEncoder);
 		};
+	}
+
+	private void hashLegacyPasswords(
+			DoctorRepository doctorRepository,
+			UserRepository userRepository,
+			PasswordEncoder passwordEncoder) {
+		for (Doctor doctor : doctorRepository.findAll()) {
+			if (doctor.getPassword() != null && !PasswordUtils.isBcryptHash(doctor.getPassword())) {
+				doctor.setPassword(passwordEncoder.encode(doctor.getPassword()));
+				doctorRepository.save(doctor);
+			}
+		}
+		for (User user : userRepository.findAll()) {
+			if (user.getPassword() != null && !PasswordUtils.isBcryptHash(user.getPassword())) {
+				user.setPassword(passwordEncoder.encode(user.getPassword()));
+				userRepository.save(user);
+			}
+		}
 	}
 }

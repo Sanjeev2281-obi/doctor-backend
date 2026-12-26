@@ -4,13 +4,18 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
+import jakarta.validation.Valid;
+import com.example.backend.dto.LoginRequest;
+import com.example.backend.dto.SignupRequest;
 import com.example.backend.entity.User;
 import com.example.backend.entity.Doctor;
 import com.example.backend.entity.Role;
 import com.example.backend.repository.UserRepository;
 import com.example.backend.repository.DoctorRepository;
 import com.example.backend.security.JwtUtil;
+import com.example.backend.security.PasswordUtils;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -25,35 +30,45 @@ public class AuthController {
     @Autowired
     private JwtUtil jwtUtil;
 
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
     @PostMapping("/signup")
-    public ResponseEntity<?> signup(@RequestBody User user) {
+    public ResponseEntity<?> signup(@Valid @RequestBody SignupRequest request) {
         try {
-            List<User> existingUsers = userRepository.findByEmail(user.getEmail());
+            List<User> existingUsers = userRepository.findByEmail(request.getEmail());
             if (!existingUsers.isEmpty()) {
                 return ResponseEntity.status(400).body("Email already exists");
             }
-            
-            // Assign default role of PATIENT on signup
+
+            User user = new User();
+            user.setName(request.getName());
+            user.setEmail(request.getEmail());
+            user.setPassword(passwordEncoder.encode(request.getPassword()));
             user.setRole(Role.PATIENT);
             User saved = userRepository.save(user);
-            return ResponseEntity.ok(saved);
 
+            return ResponseEntity.ok(new UserResponse(
+                    saved.getId(),
+                    saved.getName(),
+                    saved.getEmail(),
+                    saved.getRole().name()
+            ));
         } catch (Exception e) {
-            e.printStackTrace();
-            return ResponseEntity.status(500).body("Something went wrong: " + e.getMessage());
+            return ResponseEntity.status(500).body("Something went wrong");
         }
     }
 
     @PostMapping("/login")
-    public ResponseEntity<?> login(@RequestBody User credentials) {
+    public ResponseEntity<?> login(@Valid @RequestBody LoginRequest credentials) {
         try {
-            // 1. Try finding in Users (Patients)
             List<User> existingUsers = userRepository.findByEmail(credentials.getEmail());
             if (!existingUsers.isEmpty()) {
                 User existing = existingUsers.get(0);
-                if (existing.getPassword() == null || !existing.getPassword().equals(credentials.getPassword())) {
+                if (!passwordMatches(credentials.getPassword(), existing.getPassword())) {
                     return ResponseEntity.status(401).body("Invalid credentials");
                 }
+                upgradePasswordIfLegacy(existing, credentials.getPassword());
 
                 String token = jwtUtil.generateToken(existing.getEmail());
                 Role role = existing.getRole() != null ? existing.getRole() : Role.PATIENT;
@@ -67,13 +82,13 @@ public class AuthController {
                 return ResponseEntity.ok(new LoginResponse(token, userResponse));
             }
 
-            // 2. Try finding in Doctors
             Optional<Doctor> existingDoctorOpt = doctorRepository.findByEmail(credentials.getEmail());
             if (existingDoctorOpt.isPresent()) {
                 Doctor existingDoctor = existingDoctorOpt.get();
-                if (existingDoctor.getPassword() == null || !existingDoctor.getPassword().equals(credentials.getPassword())) {
+                if (!passwordMatches(credentials.getPassword(), existingDoctor.getPassword())) {
                     return ResponseEntity.status(401).body("Invalid credentials");
                 }
+                upgradeDoctorPasswordIfLegacy(existingDoctor, credentials.getPassword());
 
                 String token = jwtUtil.generateToken(existingDoctor.getEmail());
                 Role role = existingDoctor.getRole() != null ? existingDoctor.getRole() : Role.DOCTOR;
@@ -89,12 +104,34 @@ public class AuthController {
 
             return ResponseEntity.status(401).body("Invalid credentials");
         } catch (Exception e) {
-            e.printStackTrace();
-            return ResponseEntity.status(500).body("Login error: " + e.getMessage());
+            return ResponseEntity.status(500).body("Login error");
         }
     }
 
-    // Inner classes for returning clean JWT and user payloads
+    private boolean passwordMatches(String rawPassword, String storedPassword) {
+        if (rawPassword == null || storedPassword == null) {
+            return false;
+        }
+        if (PasswordUtils.isBcryptHash(storedPassword)) {
+            return passwordEncoder.matches(rawPassword, storedPassword);
+        }
+        return storedPassword.equals(rawPassword);
+    }
+
+    private void upgradePasswordIfLegacy(User user, String rawPassword) {
+        if (!PasswordUtils.isBcryptHash(user.getPassword())) {
+            user.setPassword(passwordEncoder.encode(rawPassword));
+            userRepository.save(user);
+        }
+    }
+
+    private void upgradeDoctorPasswordIfLegacy(Doctor doctor, String rawPassword) {
+        if (!PasswordUtils.isBcryptHash(doctor.getPassword())) {
+            doctor.setPassword(passwordEncoder.encode(rawPassword));
+            doctorRepository.save(doctor);
+        }
+    }
+
     public static class LoginResponse {
         private String token;
         private UserResponse user;

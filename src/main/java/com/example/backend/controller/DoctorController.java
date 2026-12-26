@@ -1,5 +1,6 @@
 package com.example.backend.controller;
 
+import com.example.backend.dto.DoctorResponse;
 import com.example.backend.entity.Appointment;
 import com.example.backend.entity.Doctor;
 import com.example.backend.entity.PaymentStatus;
@@ -24,13 +25,16 @@ public class DoctorController {
     private AppointmentRepository appointmentRepository;
 
     @GetMapping
-    public List<Doctor> getAllDoctors() {
-        return doctorRepository.findAll();
+    public List<DoctorResponse> getAllDoctors() {
+        return doctorRepository.findAll().stream()
+                .map(DoctorResponse::from)
+                .toList();
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<Doctor> getDoctorById(@PathVariable Long id) {
+    public ResponseEntity<DoctorResponse> getDoctorById(@PathVariable Long id) {
         return doctorRepository.findById(id)
+                .map(DoctorResponse::from)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -47,7 +51,7 @@ public class DoctorController {
                 existing.setAddress(updatedDetails.getAddress());
             }
             Doctor saved = doctorRepository.save(existing);
-            return ResponseEntity.ok(saved);
+            return ResponseEntity.ok(DoctorResponse.from(saved));
         }).orElse(ResponseEntity.notFound().build());
     }
 

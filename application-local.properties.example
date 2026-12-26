@@ -1,0 +1,6 @@
+# Copy this file to application-local.properties in this same folder (doctor-backend/).
+# application-local.properties is gitignored. Do not commit it.
+#
+# jwt.secret must be at least 32 characters.
+# Production should use the JWT_SECRET environment variable instead of this file.
+jwt.secret=PASTE_A_LOCAL_SECRET_AT_LEAST_32_CHARS

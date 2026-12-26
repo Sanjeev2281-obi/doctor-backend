@@ -33,4 +33,8 @@ build/
 .vscode/
 
 .env
+.env.local
+.env.properties
+application-local.properties
+*.local.properties
 src/main/resources/application.properties
