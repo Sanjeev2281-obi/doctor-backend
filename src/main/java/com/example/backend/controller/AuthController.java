@@ -1,8 +1,10 @@
 package com.example.backend.controller;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
@@ -36,14 +38,20 @@ public class AuthController {
     @PostMapping("/signup")
     public ResponseEntity<?> signup(@Valid @RequestBody SignupRequest request) {
         try {
-            List<User> existingUsers = userRepository.findByEmail(request.getEmail());
-            if (!existingUsers.isEmpty()) {
-                return ResponseEntity.status(400).body("Email already exists");
+            String normalizedEmail = request.getEmail().trim();
+            List<User> existingUsers = userRepository.findByEmail(normalizedEmail);
+            Optional<Doctor> existingDoctor = doctorRepository.findByEmail(normalizedEmail);
+            if (!existingUsers.isEmpty() || existingDoctor.isPresent()) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body(Map.of(
+                                "error", "Email already registered",
+                                "message", "An account already exists with this email."
+                        ));
             }
 
             User user = new User();
-            user.setName(request.getName());
-            user.setEmail(request.getEmail());
+            user.setName(request.getName().trim());
+            user.setEmail(normalizedEmail);
             user.setPassword(passwordEncoder.encode(request.getPassword()));
             user.setRole(Role.PATIENT);
             User saved = userRepository.save(user);
@@ -55,7 +63,10 @@ public class AuthController {
                     saved.getRole().name()
             ));
         } catch (Exception e) {
-            return ResponseEntity.status(500).body("Something went wrong");
+            return ResponseEntity.status(500).body(Map.of(
+                    "error", "Signup error",
+                    "message", "Something went wrong. Please try again."
+            ));
         }
     }
 

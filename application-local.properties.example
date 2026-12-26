@@ -7,3 +7,7 @@ jwt.secret=PASTE_A_LOCAL_SECRET_AT_LEAST_32_CHARS
 
 # Optional for local AI doctor recommendation testing (production uses GEMINI_API_KEY env var).
 # gemini.api.key=PASTE_YOUR_GEMINI_API_KEY
+
+# Optional for bootstrapping the first ADMIN account (production uses ADMIN_EMAIL and ADMIN_PASSWORD env vars).
+# admin.email=admin@example.com
+# admin.password=CHANGE_THIS_STRONG_PASSWORD

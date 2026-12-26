@@ -6,6 +6,7 @@ import com.example.backend.entity.Role;
 import com.example.backend.repository.DoctorRepository;
 import com.example.backend.repository.UserRepository;
 import com.example.backend.security.PasswordUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -108,6 +109,31 @@ public class BackendApplication {
 			}
 
 			hashLegacyPasswords(doctorRepository, userRepository, passwordEncoder);
+		};
+	}
+
+	@Bean
+	public ApplicationRunner seedAdmin(
+			UserRepository userRepository,
+			DoctorRepository doctorRepository,
+			PasswordEncoder passwordEncoder,
+			@Value("${admin.email:}") String adminEmail,
+			@Value("${admin.password:}") String adminPassword) {
+		return args -> {
+			if (adminEmail == null || adminEmail.isBlank() || adminPassword == null || adminPassword.isBlank()) {
+				return;
+			}
+			String normalizedEmail = adminEmail.trim();
+			if (!userRepository.findByEmail(normalizedEmail).isEmpty()
+					|| doctorRepository.findByEmail(normalizedEmail).isPresent()) {
+				return;
+			}
+			User admin = new User();
+			admin.setName("Admin");
+			admin.setEmail(normalizedEmail);
+			admin.setPassword(passwordEncoder.encode(adminPassword));
+			admin.setRole(Role.ADMIN);
+			userRepository.save(admin);
 		};
 	}
 
