@@ -294,7 +294,7 @@ class AdminSecurityTest {
     void adminLogin_returnsAdminRole_andAdminStatsAreProtected() throws Exception {
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"email\":\"admin@clinic.com\",\"password\":\"secret123\"}"))
+                        .content("{\"email\":\"admin@clinic.com\",\"password\":\"secret123\",\"role\":\"ADMIN\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user.role").value("ADMIN"))
                 .andExpect(jsonPath("$.token").isNotEmpty());

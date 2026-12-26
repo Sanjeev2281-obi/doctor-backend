@@ -9,6 +9,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 import jakarta.validation.Valid;
+import com.example.backend.dto.CreateDoctorRequest;
+import com.example.backend.dto.DoctorResponse;
 import com.example.backend.dto.LoginRequest;
 import com.example.backend.dto.SignupRequest;
 import com.example.backend.entity.User;
@@ -18,6 +20,7 @@ import com.example.backend.repository.UserRepository;
 import com.example.backend.repository.DoctorRepository;
 import com.example.backend.security.JwtUtil;
 import com.example.backend.security.PasswordUtils;
+import com.example.backend.service.SubscriptionService;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -34,6 +37,47 @@ public class AuthController {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @Autowired(required = false)
+    private SubscriptionService subscriptionService;
+
+    @PostMapping("/register-doctor")
+    public ResponseEntity<?> registerDoctor(@Valid @RequestBody CreateDoctorRequest request) {
+        String normalizedEmail = request.getEmail().trim();
+        if (!userRepository.findByEmail(normalizedEmail).isEmpty()
+                || doctorRepository.findByEmail(normalizedEmail).isPresent()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of(
+                            "error", "Email already registered",
+                            "message", "An account already exists with this email."
+                    ));
+        }
+
+        Doctor doctor = new Doctor();
+        doctor.setName(request.getName().trim());
+        doctor.setEmail(normalizedEmail);
+        doctor.setPassword(passwordEncoder.encode(request.getPassword()));
+        doctor.setSpeciality(request.getSpeciality().trim());
+        doctor.setExperience(request.getExperience().trim());
+        doctor.setDegree(request.getDegree().trim());
+        doctor.setFees(request.getFees());
+        doctor.setAbout(request.getAbout() != null ? request.getAbout().trim() : "");
+        doctor.setImage(request.getImage() != null && !request.getImage().isBlank() ? request.getImage().trim() : "doc1");
+        doctor.setAvailable(request.isAvailable());
+        doctor.setRole(Role.DOCTOR);
+        if (request.getAddress() != null) {
+            doctor.setAddress(new Doctor.Address(
+                    request.getAddress().getLine1() != null ? request.getAddress().getLine1().trim() : "",
+                    request.getAddress().getLine2() != null ? request.getAddress().getLine2().trim() : ""
+            ));
+        }
+
+        Doctor saved = doctorRepository.save(doctor);
+        if (subscriptionService != null) {
+            subscriptionService.getOrCreateSubscription(saved);
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(DoctorResponse.from(saved));
+    }
 
     @PostMapping("/signup")
     public ResponseEntity<?> signup(@Valid @RequestBody SignupRequest request) {
@@ -72,50 +116,80 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<?> login(@Valid @RequestBody LoginRequest credentials) {
+        Role requestedRole;
         try {
-            List<User> existingUsers = userRepository.findByEmail(credentials.getEmail());
+            requestedRole = Role.valueOf(credentials.getRole().trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "error", "Invalid role",
+                    "message", "Login role must be PATIENT, DOCTOR, or ADMIN."
+            ));
+        }
+
+        try {
+            String normalizedEmail = credentials.getEmail().trim();
+            List<User> existingUsers = userRepository.findByEmail(normalizedEmail);
+            Optional<Doctor> existingDoctorOpt = doctorRepository.findByEmail(normalizedEmail);
+
             if (!existingUsers.isEmpty()) {
                 User existing = existingUsers.get(0);
                 if (!passwordMatches(credentials.getPassword(), existing.getPassword())) {
-                    return ResponseEntity.status(401).body("Invalid credentials");
+                    return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
+                            "error", "Unauthorized",
+                            "message", "Invalid credentials"
+                    ));
                 }
                 upgradePasswordIfLegacy(existing, credentials.getPassword());
 
-                String token = jwtUtil.generateToken(existing.getEmail());
-                Role role = existing.getRole() != null ? existing.getRole() : Role.PATIENT;
+                Role actualRole = existing.getRole() != null ? existing.getRole() : Role.PATIENT;
+                if (actualRole != requestedRole) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                            "error", "Role mismatch",
+                            "message", "Invalid login role. This account is registered as a " + actualRole.name() + "."
+                    ));
+                }
 
-                UserResponse userResponse = new UserResponse(
-                    existing.getId(),
-                    existing.getName(),
-                    existing.getEmail(),
-                    role.name()
-                );
-                return ResponseEntity.ok(new LoginResponse(token, userResponse));
+                String token = jwtUtil.generateToken(existing.getEmail());
+                return ResponseEntity.ok(new LoginResponse(
+                        token,
+                        new UserResponse(existing.getId(), existing.getName(), existing.getEmail(), actualRole.name())
+                ));
             }
 
-            Optional<Doctor> existingDoctorOpt = doctorRepository.findByEmail(credentials.getEmail());
             if (existingDoctorOpt.isPresent()) {
                 Doctor existingDoctor = existingDoctorOpt.get();
                 if (!passwordMatches(credentials.getPassword(), existingDoctor.getPassword())) {
-                    return ResponseEntity.status(401).body("Invalid credentials");
+                    return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
+                            "error", "Unauthorized",
+                            "message", "Invalid credentials"
+                    ));
                 }
                 upgradeDoctorPasswordIfLegacy(existingDoctor, credentials.getPassword());
 
-                String token = jwtUtil.generateToken(existingDoctor.getEmail());
-                Role role = existingDoctor.getRole() != null ? existingDoctor.getRole() : Role.DOCTOR;
+                Role actualRole = existingDoctor.getRole() != null ? existingDoctor.getRole() : Role.DOCTOR;
+                if (actualRole != requestedRole) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                            "error", "Role mismatch",
+                            "message", "Invalid login role. This account is registered as a " + actualRole.name() + "."
+                    ));
+                }
 
-                UserResponse userResponse = new UserResponse(
-                    existingDoctor.getId(),
-                    existingDoctor.getName(),
-                    existingDoctor.getEmail(),
-                    role.name()
-                );
-                return ResponseEntity.ok(new LoginResponse(token, userResponse));
+                String token = jwtUtil.generateToken(existingDoctor.getEmail());
+                return ResponseEntity.ok(new LoginResponse(
+                        token,
+                        new UserResponse(existingDoctor.getId(), existingDoctor.getName(), existingDoctor.getEmail(), actualRole.name())
+                ));
             }
 
-            return ResponseEntity.status(401).body("Invalid credentials");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
+                    "error", "Unauthorized",
+                    "message", "Invalid credentials"
+            ));
         } catch (Exception e) {
-            return ResponseEntity.status(500).body("Login error");
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
+                    "error", "Login error",
+                    "message", "Login error"
+            ));
         }
     }
 

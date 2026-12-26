@@ -118,6 +118,15 @@ public class DoctorController {
         }
 
         existing.setName(updatedDetails.getName());
+        if (updatedDetails.getSpeciality() != null && !updatedDetails.getSpeciality().isBlank()) {
+            existing.setSpeciality(updatedDetails.getSpeciality().trim());
+        }
+        if (updatedDetails.getDegree() != null && !updatedDetails.getDegree().isBlank()) {
+            existing.setDegree(updatedDetails.getDegree().trim());
+        }
+        if (updatedDetails.getImage() != null && !updatedDetails.getImage().isBlank()) {
+            existing.setImage(updatedDetails.getImage().trim());
+        }
         existing.setExperience(updatedDetails.getExperience());
         existing.setFees(updatedDetails.getFees());
         existing.setAbout(updatedDetails.getAbout());

@@ -56,10 +56,11 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(
                     "/api/auth/signup",
+                    "/api/auth/register-doctor",
                     "/api/auth/login",
                     "/health"
                 ).permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/doctors", "/api/doctors/{id}").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/doctors", "/api/doctors/{id}", "/api/subscriptions/plans").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/ai/recommend").permitAll()
                 .anyRequest().authenticated()
             );

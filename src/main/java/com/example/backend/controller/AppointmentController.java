@@ -1,9 +1,11 @@
 package com.example.backend.controller;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -12,6 +14,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.bind.annotation.GetMapping;
 import com.example.backend.entity.Appointment;
+import com.example.backend.entity.AppointmentStatus;
 import com.example.backend.entity.Doctor;
 import com.example.backend.entity.User;
 import com.example.backend.entity.PaymentStatus;
@@ -19,6 +22,7 @@ import com.example.backend.repository.AppointmentRepository;
 import com.example.backend.repository.DoctorRepository;
 import com.example.backend.repository.UserRepository;
 import com.example.backend.service.EmailService;
+import com.example.backend.service.SubscriptionService;
 
 @RestController
 @RequestMapping("/api/appointments")
@@ -35,6 +39,11 @@ public class AppointmentController {
 
     @Autowired
     private EmailService emailService;
+
+    @Autowired(required = false)
+    private SubscriptionService subscriptionService;
+
+    private final ConcurrentHashMap<Long, Object> doctorBookingLocks = new ConcurrentHashMap<>();
 
     @PostMapping
     @PreAuthorize("hasRole('PATIENT')")
@@ -65,28 +74,52 @@ public class AppointmentController {
         appointment.setPatient(patient);
         appointment.setUserEmail(patient.getEmail());
 
-        boolean alreadyBooked;
-        if (doctor != null) {
-            alreadyBooked = appointmentRepository.existsByDoctorIdAndDateAndTime(
-                    doctor.getId(),
-                    appointment.getDate(),
-                    appointment.getTime()
-            );
+        Appointment saved;
+        if (doctor != null && doctor.getId() != null) {
+            Object lock = doctorBookingLocks.computeIfAbsent(doctor.getId(), id -> new Object());
+            synchronized (lock) {
+                boolean alreadyBooked = appointmentRepository.existsByDoctorIdAndDateAndTime(
+                        doctor.getId(),
+                        appointment.getDate(),
+                        appointment.getTime()
+                );
+                if (alreadyBooked) {
+                    return ResponseEntity.status(HttpStatus.CONFLICT)
+                            .body("This slot is already booked");
+                }
+
+                if (subscriptionService != null) {
+                    List<Appointment> doctorAppointments = appointmentRepository.findByDoctorId(doctor.getId());
+                    if (!subscriptionService.canAcceptMoreAppointments(doctor.getId(), doctorAppointments)) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                                .body(Map.of(
+                                        "error", "Subscription limit reached",
+                                        "message", "This doctor has reached their monthly appointment limit on their current plan."
+                                ));
+                    }
+                }
+
+                appointment.setPaymentStatus(PaymentStatus.UNPAID);
+                appointment.setStatus(AppointmentStatus.BOOKED);
+                appointment.setCreatedAt(LocalDateTime.now());
+                saved = appointmentRepository.save(appointment);
+            }
         } else {
-            alreadyBooked = appointmentRepository.existsByDoctorNameAndDateAndTime(
+            boolean alreadyBooked = appointmentRepository.existsByDoctorNameAndDateAndTime(
                     appointment.getDoctorName(),
                     appointment.getDate(),
                     appointment.getTime()
             );
-        }
+            if (alreadyBooked) {
+                return ResponseEntity.status(HttpStatus.CONFLICT)
+                        .body("This slot is already booked");
+            }
 
-        if (alreadyBooked) {
-            return ResponseEntity.status(HttpStatus.CONFLICT)
-                    .body("This slot is already booked");
+            appointment.setPaymentStatus(PaymentStatus.UNPAID);
+            appointment.setStatus(AppointmentStatus.BOOKED);
+            appointment.setCreatedAt(LocalDateTime.now());
+            saved = appointmentRepository.save(appointment);
         }
-
-        appointment.setPaymentStatus(PaymentStatus.UNPAID);
-        Appointment saved = appointmentRepository.save(appointment);
 
         try {
             emailService.sendAppointmentConfirmation(
@@ -164,6 +197,61 @@ public class AppointmentController {
 
         appointmentRepository.deleteById(id);
         return ResponseEntity.ok("Appointment cancelled!");
+    }
+
+    @PutMapping("/{id}/status")
+    @PreAuthorize("hasRole('DOCTOR')")
+    public ResponseEntity<?> updateAppointmentStatus(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> body,
+            Authentication authentication) {
+        Optional<Appointment> appointmentOpt = appointmentRepository.findById(id);
+        if (appointmentOpt.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("error", "Not Found", "message", "Appointment not found."));
+        }
+
+        Appointment appointment = appointmentOpt.get();
+        if (!isOwnedByDoctor(appointment, authentication.getName())) {
+            return forbiddenResponse("You are not authorized to update this appointment.");
+        }
+
+        String requested = body != null ? body.get("status") : null;
+        if (requested == null || requested.isBlank()) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "Bad Request", "message", "Status is required."));
+        }
+
+        AppointmentStatus nextStatus;
+        try {
+            nextStatus = AppointmentStatus.valueOf(requested.trim().toUpperCase());
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "Bad Request", "message", "Invalid appointment status."));
+        }
+
+        AppointmentStatus currentStatus = appointment.getStatus();
+        if (!isValidDoctorTransition(currentStatus, nextStatus)) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of(
+                            "error", "Invalid status transition",
+                            "message", "Cannot transition appointment from " + currentStatus + " to " + nextStatus + "."
+                    ));
+        }
+
+        appointment.setStatus(nextStatus);
+        Appointment saved = appointmentRepository.save(appointment);
+        return ResponseEntity.ok(saved);
+    }
+
+    private boolean isValidDoctorTransition(AppointmentStatus current, AppointmentStatus next) {
+        if (current == AppointmentStatus.BOOKED) {
+            return next == AppointmentStatus.CONFIRMED || next == AppointmentStatus.REJECTED;
+        }
+        if (current == AppointmentStatus.CONFIRMED) {
+            return next == AppointmentStatus.COMPLETED;
+        }
+        return false;
     }
 
     private boolean isOwnedByPatient(Appointment appointment, String authEmail) {

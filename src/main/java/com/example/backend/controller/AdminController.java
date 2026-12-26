@@ -2,8 +2,11 @@ package com.example.backend.controller;
 
 import com.example.backend.entity.Doctor;
 import com.example.backend.entity.Role;
+import com.example.backend.entity.Subscription;
+import com.example.backend.entity.SubscriptionPlan;
 import com.example.backend.repository.AppointmentRepository;
 import com.example.backend.repository.DoctorRepository;
+import com.example.backend.repository.SubscriptionRepository;
 import com.example.backend.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -15,6 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/admin")
@@ -29,6 +34,9 @@ public class AdminController {
 
     @Autowired
     private AppointmentRepository appointmentRepository;
+
+    @Autowired(required = false)
+    private SubscriptionRepository subscriptionRepository;
 
     @GetMapping("/stats")
     public ResponseEntity<Map<String, Long>> getAdminStats() {
@@ -46,5 +54,31 @@ public class AdminController {
         stats.put("totalPatients", totalPatients);
         stats.put("totalAppointments", totalAppointments);
         return ResponseEntity.ok(stats);
+    }
+
+    @GetMapping("/subscriptions")
+    public ResponseEntity<List<Map<String, Object>>> getDoctorSubscriptions() {
+        List<Doctor> doctors = doctorRepository.findAll();
+        Map<Long, Subscription> subsByDoctorId = subscriptionRepository == null
+                ? Map.of()
+                : subscriptionRepository.findAll().stream()
+                        .filter(s -> s.getDoctor() != null && s.getDoctor().getId() != null)
+                        .collect(Collectors.toMap(s -> s.getDoctor().getId(), Function.identity(), (a, b) -> a));
+
+        List<Map<String, Object>> result = doctors.stream().map(doc -> {
+            Subscription sub = subsByDoctorId.get(doc.getId());
+            SubscriptionPlan plan = (sub != null && sub.getPlan() != null) ? sub.getPlan() : SubscriptionPlan.FREE;
+            boolean active = sub == null || sub.isActive();
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("doctorId", doc.getId());
+            row.put("doctorName", doc.getName());
+            row.put("plan", plan.name());
+            row.put("active", active);
+            row.put("expiryDate", sub != null ? sub.getExpiryDate() : null);
+            return row;
+        }).toList();
+
+        return ResponseEntity.ok(result);
     }
 }
